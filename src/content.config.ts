@@ -12,7 +12,7 @@ const projects = defineCollection({
     github: z.string().optional(),
     paper: z.string().optional(),
     // Animated visual shown on the projects page (see src/pages/projects/index.astro).
-    visual: z.enum(['checkers', 'pacman']).optional(),
+    visual: z.enum(['checkers', 'pacman', 'spraywait']).optional(),
   }),
 });
 

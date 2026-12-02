@@ -2,17 +2,19 @@
 import AsciiBox from './AsciiBox.astro';
 import CheckersMCTS from './CheckersMCTS.astro';
 import PacmanSearch from './PacmanSearch.astro';
+import SprayWaitDay from './SprayWaitDay.astro';
 
 interface Props {
   title: string;
   description: string;
   tags: string[];
-  visual?: 'checkers' | 'pacman';
+  visual?: 'checkers' | 'pacman' | 'spraywait';
+  demo?: string;
   github?: string;
   paper?: string;
 }
 
-const { title, description, tags, visual, github, paper } = Astro.props;
+const { title, description, tags, visual, demo, github, paper } = Astro.props;
 ---
 
 <AsciiBox class="project-card">
@@ -21,6 +23,7 @@ const { title, description, tags, visual, github, paper } = Astro.props;
       <div class="visual">
         {visual === 'checkers' && <CheckersMCTS />}
         {visual === 'pacman' && <PacmanSearch />}
+        {visual === 'spraywait' && <SprayWaitDay />}
       </div>
     )}
     <div class="text">
@@ -30,6 +33,7 @@ const { title, description, tags, visual, github, paper } = Astro.props;
       </div>
       <p class="card-desc">{description}</p>
       <p class="links">
+        {demo && <a href={demo} target="_blank" rel="noopener noreferrer">&gt;&gt; try the live app</a>}
         {github && <a href={github} target="_blank" rel="noopener noreferrer">&gt;&gt; code on github</a>}
         {paper && <a href={paper} target="_blank" rel="noopener noreferrer">&gt;&gt; read the pdf</a>}
       </p>

@@ -1,0 +1,247 @@
+---
+// Replays one recorded day of Oklahoma Mesonet weather (the data the SprayWait app streams)
+// through SprayWait's decision engine. src/data/spraywait-day.json was made by running the
+// app's own `decide()` and `single_station_decision()` (github.com/4mnestic/spraywait) on every
+// 5-minute reading, so the statuses here are exactly what the app decided.
+// Each row: [minutes since 6 pm, temp 30 ft minus temp 5 ft (F), wind 5 ft, wind 30 ft (mph),
+//            two-height status, ground-only status, short reason tag]. Status: G, C or S.
+---
+
+<figure class="spraywait-day">
+  <canvas aria-label="A recorded day of orchard weather: a ground-only station says go during an evening temperature inversion while SprayWait, reading two heights, says stop"></canvas>
+  <figcaption class="viz-caption" aria-hidden="true">&nbsp;</figcaption>
+</figure>
+
+<style>
+.spraywait-day {
+  margin: 0;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+}
+
+.viz-caption {
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--color-border);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 3.2em; /* two lines, so the layout doesn't jump */
+}
+
+.viz-caption :global(b) {
+  font-weight: 400;
+}
+</style>
+
+<script>
+  import DAY from '../data/spraywait-day.json';
+
+  type Status = 'G' | 'C' | 'S';
+  type Row = [number, number, number, number, Status, Status, string];
+  const rows = DAY as Row[];
+
+  const W = 480;
+  const H = 240;
+  const GUTTER = 72; // left column for labels
+  const PLOT_W = W - GUTTER - 4;
+  const SPAN = rows[rows.length - 1][0] + 5; // minutes covered
+  const x = (min: number) => GUTTER + (min / SPAN) * PLOT_W;
+
+  // Panels (top, height).
+  const TEMP = { top: 8, h: 64 };
+  const WIND = { top: 92, h: 64 };
+  const GROUND = { top: 172, h: 14 };
+  const TWO = { top: 194, h: 14 };
+  const AXIS_Y = 226;
+
+  const T_MIN = -0.8, T_MAX = 0.6;
+  const W_MAX = 20;
+  const ty = (d: number) => TEMP.top + ((T_MAX - d) / (T_MAX - T_MIN)) * TEMP.h;
+  const wy = (mph: number) => WIND.top + (1 - Math.min(mph, W_MAX) / W_MAX) * WIND.h;
+
+  const css = getComputedStyle(document.documentElement);
+  const ACCENT = css.getPropertyValue('--color-accent-1').trim() || '#5b8db8';
+  const TEXT = css.getPropertyValue('--color-text').trim() || '#e8e8e0';
+  const MUTED = css.getPropertyValue('--color-border').trim() || '#444444';
+  const COLOR: Record<Status, string> = { G: '#6fbf73', C: '#f2c94c', S: '#e06c5a' };
+  const WORD: Record<Status, string> = { G: 'GO', C: 'CAUTION', S: 'STOP' };
+  const REASON: Record<string, string> = {
+    inv: 'inversion',
+    form: 'inversion risk',
+    hi: 'wind too strong',
+    calm: 'wind too calm',
+    near: 'wind near limit',
+    ok: 'air mixing',
+  };
+
+  const FRAMES_PER_ROW = 2;
+  const HOLD_FRAMES = 120;
+
+  function clock(min: number) {
+    const total = (18 * 60 + min) % (24 * 60);
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+  }
+
+  for (const figure of document.querySelectorAll<HTMLElement>('.spraywait-day')) {
+    const canvas = figure.querySelector('canvas')!;
+    const caption = figure.querySelector('figcaption')!;
+    const ctx = canvas.getContext('2d')!;
+    const scale = Math.max(2, window.devicePixelRatio || 1);
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    ctx.scale(scale, scale);
+    ctx.font = '10px "IBM Plex Mono", monospace';
+    ctx.textBaseline = 'middle';
+
+    function label(text: string, y: number, color = MUTED) {
+      ctx.fillStyle = color;
+      ctx.fillText(text, 0, y);
+    }
+
+    function hline(y: number, color: string, dash: number[] = [2, 3]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(GUTTER, y + 0.5);
+      ctx.lineTo(GUTTER + PLOT_W, y + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    function line(n: number, pick: (r: Row) => number, toY: (v: number) => number, color: string) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const px = x(rows[i][0]);
+        const py = toY(pick(rows[i]));
+        // Break the line across gaps in the recording.
+        if (i === 0 || rows[i][0] - rows[i - 1][0] > 5) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    function strip(n: number, top: number, h: number, col: 4 | 5) {
+      ctx.strokeStyle = MUTED;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(GUTTER + 0.5, top + 0.5, PLOT_W - 1, h - 1);
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = COLOR[rows[i][col]];
+        ctx.fillRect(x(rows[i][0]), top + 2, x(rows[i][0] + 5) - x(rows[i][0]) + 0.3, h - 4);
+      }
+    }
+
+    function drawStatic() {
+      ctx.clearRect(0, 0, W, H);
+      label('temp', TEMP.top + 8, TEXT);
+      label('30ft - 5ft', TEMP.top + 22);
+      label('wind mph', WIND.top + 8, TEXT);
+      label('5ft', WIND.top + 22, TEXT);
+      label('30ft', WIND.top + 36, ACCENT);
+      label('ground', GROUND.top + GROUND.h / 2, TEXT);
+      label('spraywait', TWO.top + TWO.h / 2, ACCENT);
+
+      // Temperature panel: zero line, with "inversion" above it.
+      ctx.strokeStyle = MUTED;
+      ctx.strokeRect(GUTTER + 0.5, TEMP.top + 0.5, PLOT_W - 1, TEMP.h - 1);
+      hline(ty(0), MUTED);
+      ctx.fillStyle = 'rgba(224, 108, 90, 0.07)';
+      ctx.fillRect(GUTTER + 1, TEMP.top + 1, PLOT_W - 2, ty(0) - TEMP.top - 1);
+      ctx.fillStyle = MUTED;
+      ctx.textAlign = 'right';
+      ctx.fillText('inversion', GUTTER + PLOT_W - 6, TEMP.top + 9);
+      ctx.fillText('normal', GUTTER + PLOT_W - 6, TEMP.top + TEMP.h - 9);
+
+      // Wind panel: the label limits, 3 and 10 mph.
+      ctx.strokeRect(GUTTER + 0.5, WIND.top + 0.5, PLOT_W - 1, WIND.h - 1);
+      hline(wy(3), MUTED);
+      hline(wy(10), MUTED);
+      ctx.fillText('10', GUTTER - 4, wy(10));
+      ctx.fillText('3', GUTTER - 4, wy(3));
+
+      // Time axis.
+      ctx.textAlign = 'center';
+      for (const [min, text] of [[0, '6pm'], [360, '12am'], [720, '6am'], [1080, '12pm']] as const) {
+        ctx.fillText(text, Math.max(GUTTER + 10, x(min)), AXIS_Y + 6);
+      }
+      ctx.textAlign = 'left';
+    }
+
+    function setCaption(r: Row) {
+      const [min, , , , two, ground, tag] = r;
+      const status = (s: Status) => `<b style="color:${COLOR[s]}">${WORD[s]}</b>`;
+      caption.innerHTML =
+        `&gt; ${clock(min)} · ground station: ${status(ground)}\n` +
+        `  spraywait: ${status(two)}` + (two === 'G' ? '' : ` · ${REASON[tag]}`);
+    }
+
+    // Draws everything recorded up to row `n - 1`, with the cursor on row `at`.
+    function render(n: number, at = n - 1) {
+      drawStatic();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(GUTTER, TEMP.top, PLOT_W, TEMP.h);
+      ctx.clip();
+      line(n, r => r[1], ty, TEXT);
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(GUTTER, WIND.top, PLOT_W, WIND.h);
+      ctx.clip();
+      line(n, r => r[2], wy, TEXT);
+      line(n, r => r[3], wy, ACCENT);
+      ctx.restore();
+
+      strip(n, GROUND.top, GROUND.h, 5);
+      strip(n, TWO.top, TWO.h, 4);
+
+      const r = rows[at];
+      const cx = Math.round(x(r[0] + 2.5)) + 0.5;
+      ctx.strokeStyle = TEXT;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, TEMP.top);
+      ctx.lineTo(cx, TWO.top + TWO.h);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      setCaption(r);
+    }
+
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      // Still frame: the whole day, cursor in the evening inversion.
+      render(rows.length, Math.max(0, rows.findIndex(r => r[0] >= 90)));
+      continue;
+    }
+
+    let t = 0;
+    let visible = false;
+    let raf = 0;
+
+    function tick() {
+      const n = Math.min(rows.length, 1 + Math.floor(t / FRAMES_PER_ROW));
+      if (t % FRAMES_PER_ROW === 0 || n === rows.length) render(n);
+      t++;
+      if (t > rows.length * FRAMES_PER_ROW + HOLD_FRAMES) t = 0;
+      raf = visible ? requestAnimationFrame(tick) : 0;
+    }
+
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible && !raf) raf = requestAnimationFrame(tick);
+    }).observe(canvas);
+    render(1);
+  }
+</script>
