@@ -1,8 +1,8 @@
 ---
 // Replays MCSR Ranked Season 11 day by day: for each band of the rating system's predicted
-// win chance, how often the favorite actually won so far. src/data/mcsr-calibration.json was
-// built with the project's own SQL (github.com/4mnestic/mcsr-analysis, sql/elo_calibration.sql)
-// on every rated match with a winner involving a top-150 player.
+// win chance, how often the favorite actually won so far. src/data/mcsr-calibration.json is
+// built by scripts/mcsr_calibration.py from the project's committed data snapshot and its own
+// SQL (github.com/4mnestic/mcsr-analysis): every rated match with a winner involving a top-150 player.
 // Format: start (unix seconds of day 0), bins (lower edge of each 5-point band), and days: one
 // entry per day, holding for each bin the running totals [matches, favorite wins, sum of predictions].
 ---
