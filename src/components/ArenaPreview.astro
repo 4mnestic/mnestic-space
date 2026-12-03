@@ -1,0 +1,53 @@
+---
+// A still from checkers arena: the MCTS agent (blue) mid-search, with arrows
+// for the moves it is weighing. Links to the live app when there is one.
+interface Props {
+  href?: string;
+}
+
+const { href } = Astro.props;
+const alt = 'A checkers board mid-game. Amber arrows show the moves the Monte Carlo tree search agent is considering; thicker arrows are moves it has explored more.';
+---
+
+<figure class="arena-preview">
+  {href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      <img src="/images/checkers-arena.webp" alt={alt} width="562" height="562" loading="lazy" decoding="async" />
+    </a>
+  ) : (
+    <img src="/images/checkers-arena.webp" alt={alt} width="562" height="562" loading="lazy" decoding="async" />
+  )}
+  <figcaption class="viz-caption">&gt; <b>mcts</b> weighing its moves (arrows)</figcaption>
+</figure>
+
+<style>
+.arena-preview {
+  margin: 0 auto;
+  max-width: 300px;
+}
+
+img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+a:hover img {
+  outline: 1px solid var(--color-accent-1);
+  outline-offset: 2px;
+}
+
+.viz-caption {
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--color-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viz-caption b {
+  color: var(--color-accent-1);
+  font-weight: 400;
+}
+</style>
