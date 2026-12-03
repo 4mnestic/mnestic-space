@@ -3,12 +3,14 @@ import AsciiBox from './AsciiBox.astro';
 import CheckersMCTS from './CheckersMCTS.astro';
 import PacmanSearch from './PacmanSearch.astro';
 import SprayWaitDay from './SprayWaitDay.astro';
+import FederalistVerdicts from './FederalistVerdicts.astro';
+import McsrCalibration from './McsrCalibration.astro';
 
 interface Props {
   title: string;
   description: string;
   tags: string[];
-  visual?: 'checkers' | 'pacman' | 'spraywait';
+  visual?: 'checkers' | 'pacman' | 'spraywait' | 'federalist' | 'mcsr';
   demo?: string;
   github?: string;
   paper?: string;
@@ -24,6 +26,8 @@ const { title, description, tags, visual, demo, github, paper } = Astro.props;
         {visual === 'checkers' && <CheckersMCTS />}
         {visual === 'pacman' && <PacmanSearch />}
         {visual === 'spraywait' && <SprayWaitDay />}
+        {visual === 'federalist' && <FederalistVerdicts />}
+        {visual === 'mcsr' && <McsrCalibration />}
       </div>
     )}
     <div class="text">

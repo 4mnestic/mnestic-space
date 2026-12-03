@@ -1,0 +1,193 @@
+---
+// Replays MCSR Ranked Season 11 day by day: for each band of the rating system's predicted
+// win chance, how often the favorite actually won so far. src/data/mcsr-calibration.json was
+// built with the project's own SQL (github.com/4mnestic/mcsr-analysis, sql/elo_calibration.sql)
+// on every rated match with a winner involving a top-150 player.
+// Format: start (unix seconds of day 0), bins (lower edge of each 5-point band), and days: one
+// entry per day, holding for each bin the running totals [matches, favorite wins, sum of predictions].
+---
+
+<figure class="mcsr-calibration">
+  <canvas aria-label="Predicted versus actual win rate for favorites in MCSR Ranked Season 11: as matches accumulate over the season, every band settles onto the line of perfect predictions"></canvas>
+  <figcaption class="viz-caption" aria-hidden="true">&nbsp;</figcaption>
+</figure>
+
+<style>
+.mcsr-calibration {
+  margin: 0;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 20 / 13;
+}
+
+.viz-caption {
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--color-border);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 3.2em; /* two lines, so the layout doesn't jump */
+}
+
+.viz-caption :global(b) {
+  color: var(--color-accent-1);
+  font-weight: 400;
+}
+</style>
+
+<script>
+  import DATA from '../data/mcsr-calibration.json';
+
+  type Cell = [number, number, number];
+  const { start, bins, days } = DATA as { start: number; bins: number[]; days: Cell[][] };
+
+  const W = 400;
+  const H = 260;
+  const L = 44, R = W - 8, T = 8, B = H - 34;
+  const X0 = 0.5, X1 = 0.9, Y0 = 0.45, Y1 = 0.95;
+  const sx = (p: number) => L + ((p - X0) / (X1 - X0)) * (R - L);
+  const sy = (p: number) => B - ((p - Y0) / (Y1 - Y0)) * (B - T);
+  const MIN_MATCHES = 100; // as in the project's chart: hide bands with too few matches to read
+
+  const css = getComputedStyle(document.documentElement);
+  const ACCENT = css.getPropertyValue('--color-accent-1').trim() || '#5b8db8';
+  const TEXT = css.getPropertyValue('--color-text').trim() || '#e8e8e0';
+  const MUTED = css.getPropertyValue('--color-border').trim() || '#444444';
+  const GRAY = '#8a8a85'; // labels: readable on the dark background, still secondary
+
+  const FRAMES_PER_DAY = 4;
+  const HOLD_FRAMES = 240;
+  const LOOP = days.length * FRAMES_PER_DAY + HOLD_FRAMES;
+
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  function date(day: number) {
+    const d = new Date((start + day * 86400) * 1000);
+    return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  }
+
+  for (const figure of document.querySelectorAll<HTMLElement>('.mcsr-calibration')) {
+    const canvas = figure.querySelector('canvas')!;
+    const caption = figure.querySelector('figcaption')!;
+    const ctx = canvas.getContext('2d')!;
+    const scale = Math.max(2, window.devicePixelRatio || 1);
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    ctx.scale(scale, scale);
+    ctx.font = '10px "IBM Plex Mono", monospace';
+    ctx.textBaseline = 'middle';
+
+    function drawAxes() {
+      ctx.strokeStyle = MUTED;
+      ctx.fillStyle = GRAY;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(L + 0.5, T + 0.5, R - L - 1, B - T - 1);
+      ctx.textAlign = 'right';
+      for (const p of [0.5, 0.6, 0.7, 0.8, 0.9]) ctx.fillText(`${p * 100}%`, L - 5, sy(p));
+      ctx.textAlign = 'center';
+      for (const p of [0.5, 0.6, 0.7, 0.8, 0.9]) ctx.fillText(`${p * 100}%`, sx(p), B + 10);
+      ctx.fillText('predicted chance the favorite wins', (L + R) / 2, B + 25);
+      ctx.save();
+      ctx.translate(9, (T + B) / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText('actually won', 0, 0);
+      ctx.restore();
+
+      // Perfect predictions.
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sx(X0), sy(X0));
+      ctx.lineTo(sx(X1), sy(X1));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.textAlign = 'left';
+      ctx.save();
+      ctx.translate(sx(0.83), sy(0.83) + 10);
+      ctx.rotate(-Math.atan2(sy(X0) - sy(X1), sx(X1) - sx(X0)));
+      ctx.fillText('perfect', 0, 0);
+      ctx.restore();
+    }
+
+    function render(day: number) {
+      ctx.clearRect(0, 0, W, H);
+      drawAxes();
+      const cells = days[day];
+      const points: [number, number, number, number][] = []; // predicted, actual, ci, matches
+      let total = 0, miss = 0;
+      cells.forEach(([n, wins, sumPred]) => {
+        if (n === 0) return;
+        const actual = wins / n, predicted = sumPred / n;
+        total += n;
+        miss += Math.abs(actual - predicted) * n;
+        if (n >= MIN_MATCHES) {
+          points.push([predicted, actual, 1.96 * Math.sqrt((actual * (1 - actual)) / n), n]);
+        }
+      });
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(L, T, R - L, B - T);
+      ctx.clip();
+      ctx.strokeStyle = ACCENT;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.5;
+      for (const [p, a, ci] of points) {
+        ctx.beginPath();
+        ctx.moveTo(sx(p) + 0.5, sy(a - ci));
+        ctx.lineTo(sx(p) + 0.5, sy(a + ci));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      points.forEach(([p, a], i) => (i ? ctx.lineTo(sx(p), sy(a)) : ctx.moveTo(sx(p), sy(a))));
+      ctx.stroke();
+      ctx.fillStyle = ACCENT;
+      for (const [p, a] of points) {
+        ctx.beginPath();
+        ctx.arc(sx(p), sy(a), 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = TEXT;
+      ctx.fillText(`season 11 · ${date(day)}`, L + 8, T + 12);
+      ctx.fillStyle = GRAY;
+      ctx.fillText(`${total.toLocaleString('en-US')} matches`, L + 8, T + 26);
+
+      const [n70, w70] = cells[bins.indexOf(0.7)] ?? [0, 0];
+      const seventy = n70 >= MIN_MATCHES ? `${Math.round((100 * w70) / n70)}%` : '…';
+      const off = total ? (100 * miss) / total : 0;
+      caption.innerHTML =
+        `&gt; predictions off by <b>${off.toFixed(1)} pts</b> on average\n` +
+        `  favorites given 70–75%: won ${seventy}`;
+    }
+
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      render(days.length - 1);
+      continue;
+    }
+
+    let t = 0;
+    let visible = false;
+    let raf = 0;
+
+    function tick() {
+      const day = Math.min(days.length - 1, Math.floor(t / FRAMES_PER_DAY));
+      if (t % FRAMES_PER_DAY === 0) render(day);
+      t = (t + 1) % LOOP;
+      raf = visible ? requestAnimationFrame(tick) : 0;
+    }
+
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible && !raf) raf = requestAnimationFrame(tick);
+    }).observe(canvas);
+    render(0);
+  }
+</script>
