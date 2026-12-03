@@ -4,5 +4,6 @@ description: "The sequel to checkers mcts, rebuilt in TypeScript so it runs in t
 tags: ["typescript", "ai", "game theory"]
 date: "2026-12-03"
 visual: "arena"
+demo: "https://checkers-arena-eight.vercel.app/"
 github: "https://github.com/4mnestic/checkers-arena"
 ---
