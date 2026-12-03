@@ -9,7 +9,13 @@
 
 <figure class="federalist-verdicts">
   <canvas aria-label="The 12 disputed Federalist Papers: function words place 11 of them firmly with Madison and No. 55 near the middle, while word length scatters them"></canvas>
-  <figcaption class="viz-caption" aria-hidden="true">&nbsp;</figcaption>
+  <figcaption class="viz-caption" aria-live="polite">&nbsp;</figcaption>
+  <div class="viz-controls">
+    <button type="button" class="viz-btn" data-step="-1" aria-label="previous paper">[ &lt; prev ]</button>
+    <button type="button" class="viz-btn" data-step="1" aria-label="next paper">[ next &gt; ]</button>
+    <button type="button" class="viz-btn" data-play>[ pause ]</button>
+    <span class="viz-hint">click a paper to read it</span>
+  </div>
 </figure>
 
 <style>
@@ -22,6 +28,7 @@ canvas {
   width: 100%;
   height: auto;
   aspect-ratio: 4 / 3;
+  cursor: pointer;
 }
 
 .viz-caption {
@@ -228,25 +235,84 @@ canvas {
       setCaption(i, local >= readFrames(i));
     }
 
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduceMotion) {
-      render(LOOP - 1);
-      return;
+    // One paper on its own: its opening fully read, every verdict on the scale.
+    function show(i: number) {
+      ctx.clearRect(0, 0, W, H);
+      drawText(i, Infinity);
+      drawScale(papers.map(() => 1), i);
+      setCaption(i, true);
     }
+
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const play = figure.querySelector<HTMLButtonElement>('[data-play]')!;
 
     let t = 0;
     let visible = false;
     let raf = 0;
+    let playing = !reduceMotion;
+    let current = -1; // the paper a visitor picked
+
+    // The paper the animation is on at frame t.
+    function paperAt(frame: number) {
+      let start = 0;
+      for (let i = 0; i < papers.length; i++) {
+        start += paperFrames(i);
+        if (frame < start) return i;
+      }
+      return papers.length - 1;
+    }
+    const startOf = (i: number) => papers.slice(0, i).reduce((sum, _, k) => sum + paperFrames(k), 0);
+
+    function setPlaying(on: boolean) {
+      playing = on;
+      play.textContent = on ? '[ pause ]' : '[ play ]';
+      if (on && visible && !raf) raf = requestAnimationFrame(tick);
+    }
+
+    function pick(i: number) {
+      setPlaying(false);
+      current = (i + papers.length) % papers.length;
+      show(current);
+    }
 
     function tick() {
+      raf = 0;
+      if (!playing) return;
       render(t);
       t = (t + 1) % LOOP;
-      raf = visible ? requestAnimationFrame(tick) : 0;
+      if (visible) raf = requestAnimationFrame(tick);
+    }
+
+    for (const b of figure.querySelectorAll<HTMLButtonElement>('[data-step]')) {
+      b.addEventListener('click', () => {
+        const from = current >= 0 ? current : playing ? paperAt(t) : -1;
+        pick(from + Number(b.dataset.step));
+      });
+    }
+    play.addEventListener('click', () => {
+      if (!playing) t = current >= 0 ? startOf(current) : 0;
+      current = -1;
+      setPlaying(!playing);
+    });
+
+    // Click a paper's row on the scale (or the text above it) to jump to that paper.
+    canvas.addEventListener('click', e => {
+      const rect = canvas.getBoundingClientRect();
+      const y = ((e.clientY - rect.top) / rect.height) * H;
+      const row = Math.floor((y - ROWS_TOP) / ROW_H);
+      if (row >= 0 && row < papers.length) pick(row);
+      else if (y < ROWS_TOP) pick((current >= 0 ? current : paperAt(t)) + 1);
+    });
+
+    if (reduceMotion) {
+      play.hidden = true;
+      render(LOOP - 1);
+      return;
     }
 
     new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
-      if (visible && !raf) raf = requestAnimationFrame(tick);
+      if (visible && !raf && playing) raf = requestAnimationFrame(tick);
     }).observe(canvas);
     render(0);
   }

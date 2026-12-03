@@ -92,3 +92,48 @@ footer {
   color: var(--color-border);
   font-size: 0.85rem;
 }
+
+/* --- controls for the interactive project visuals --- */
+
+.viz-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.9rem;
+  margin-top: 0.6rem;
+  font-size: 0.75rem;
+}
+
+.viz-btn {
+  font: inherit;
+  background: none;
+  border: none;
+  padding: 0.15rem 0;
+  color: var(--color-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.viz-btn:hover,
+.viz-btn[aria-pressed='true'] {
+  color: var(--color-accent-1);
+}
+
+.viz-btn:focus-visible,
+.viz-range:focus-visible {
+  outline: 1px solid var(--color-accent-1);
+  outline-offset: 2px;
+}
+
+.viz-range {
+  flex: 1 1 8rem;
+  min-width: 6rem;
+  accent-color: var(--color-accent-1);
+  height: 1rem;
+  cursor: pointer;
+}
+
+.viz-hint {
+  color: #8a8a85;
+  font-size: 0.72rem;
+}

@@ -29,7 +29,7 @@ Most text edits are plain text in `src/pages/*.astro`.
 
 Copy `src/content/projects/_example.md` to `src/content/projects/<slug>.md` and fill in the frontmatter (`title`, `description`, `tags`, `date`, plus optional `github`, `paper` (a PDF link), `demo` and `visual`). The projects page shows each one as a box with the visual on the left and the description on the right, so keep `description` to one short paragraph.
 
-`visual` picks the component shown on the left of the card, for example `pacman` (`PacmanSearch.astro`, BFS/DFS/A* on a maze) or `arena` (`ArenaPreview.astro`, a still of checkers arena that links to the app). To add a new kind, write the component, add its name to the `visual` enum in `src/content.config.ts`, and render it in `ProjectCard.astro`. The animations pause offscreen and show a still frame when the visitor has reduced motion turned on.
+`visual` picks the component shown on the left of the card, for example `pacman` (`PacmanSearch.astro`, BFS/DFS/A* on a maze) or `arena` (`ArenaPreview.astro`, a small board to play against the alpha-beta agent, using the app's engine copied into `src/lib/checkers.ts`). To add a new kind, write the component, add its name to the `visual` enum in `src/content.config.ts`, and render it in `ProjectCard.astro`. Every visual is interactive (buttons, sliders, clicking or dragging the canvas) and uses the shared `.viz-controls`, `.viz-btn` and `.viz-range` styles in `global.css`. The animations pause offscreen, stop once the visitor takes over, and show a still frame (still interactive) when reduced motion is on.
 
 Files whose names start with `_` are skipped by the content loader, so they never get published.
 

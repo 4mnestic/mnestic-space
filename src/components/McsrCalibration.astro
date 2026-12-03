@@ -9,7 +9,12 @@
 
 <figure class="mcsr-calibration">
   <canvas aria-label="Predicted versus actual win rate for favorites in MCSR Ranked Season 11: as matches accumulate over the season, every band settles onto the line of perfect predictions"></canvas>
-  <figcaption class="viz-caption" aria-hidden="true">&nbsp;</figcaption>
+  <figcaption class="viz-caption" aria-live="polite">&nbsp;</figcaption>
+  <div class="viz-controls">
+    <button type="button" class="viz-btn" data-play>[ pause ]</button>
+    <input type="range" class="viz-range" min="0" value="0" step="1" aria-label="day of the season" />
+    <span class="viz-hint">tap a dot for its band</span>
+  </div>
 </figure>
 
 <style>
@@ -22,6 +27,7 @@ canvas {
   width: 100%;
   height: auto;
   aspect-ratio: 20 / 13;
+  cursor: crosshair;
 }
 
 .viz-caption {
@@ -81,6 +87,10 @@ canvas {
     ctx.font = '10px "IBM Plex Mono", monospace';
     ctx.textBaseline = 'middle';
 
+    let focus = -1; // band index a visitor pointed at
+    let shownDay = 0;
+    let shownPoints: [number, number, number, number, number][] = [];
+
     function drawAxes() {
       ctx.strokeStyle = MUTED;
       ctx.fillStyle = GRAY;
@@ -113,18 +123,19 @@ canvas {
     }
 
     function render(day: number) {
+      shownDay = day;
       ctx.clearRect(0, 0, W, H);
       drawAxes();
       const cells = days[day];
-      const points: [number, number, number, number][] = []; // predicted, actual, ci, matches
+      const points: [number, number, number, number, number][] = []; // predicted, actual, ci, matches, bin
       let total = 0, miss = 0;
-      cells.forEach(([n, wins, sumPred]) => {
+      cells.forEach(([n, wins, sumPred], b) => {
         if (n === 0) return;
         const actual = wins / n, predicted = sumPred / n;
         total += n;
         miss += Math.abs(actual - predicted) * n;
         if (n >= MIN_MATCHES) {
-          points.push([predicted, actual, 1.96 * Math.sqrt((actual * (1 - actual)) / n), n]);
+          points.push([predicted, actual, 1.96 * Math.sqrt((actual * (1 - actual)) / n), n, b]);
         }
       });
 
@@ -151,6 +162,15 @@ canvas {
         ctx.arc(sx(p), sy(a), 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
+      const focused = points.find(pt => pt[4] === focus);
+      if (focused) {
+        ctx.strokeStyle = TEXT;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(sx(focused[0]), sy(focused[1]), 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      shownPoints = points;
       ctx.restore();
 
       ctx.textAlign = 'left';
@@ -162,31 +182,95 @@ canvas {
       const [n70, w70] = cells[bins.indexOf(0.7)] ?? [0, 0];
       const seventy = n70 >= MIN_MATCHES ? `${Math.round((100 * w70) / n70)}%` : '…';
       const off = total ? (100 * miss) / total : 0;
+      if (focused) {
+        const [p, a, ci, n, b] = focused;
+        const lo = Math.round(bins[b] * 100);
+        caption.innerHTML =
+          `&gt; favorites given ${lo}–${lo + 5}%: won <b>${(a * 100).toFixed(1)}%</b> (±${(ci * 100).toFixed(1)})\n` +
+          `  ${n.toLocaleString('en-US')} matches · average prediction ${(p * 100).toFixed(1)}%`;
+        return;
+      }
       caption.innerHTML =
         `&gt; predictions off by <b>${off.toFixed(1)} pts</b> on average\n` +
         `  favorites given 70–75%: won ${seventy}`;
     }
 
+    const slider = figure.querySelector<HTMLInputElement>('.viz-range')!;
+    const play = figure.querySelector<HTMLButtonElement>('[data-play]')!;
+    slider.max = String(days.length - 1);
+
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduceMotion) {
-      render(days.length - 1);
-      continue;
-    }
 
     let t = 0;
     let visible = false;
     let raf = 0;
+    let playing = !reduceMotion;
+
+    function setPlaying(on: boolean) {
+      playing = on;
+      play.textContent = on ? '[ pause ]' : '[ play ]';
+      if (on && visible && !raf) raf = requestAnimationFrame(tick);
+    }
 
     function tick() {
+      raf = 0;
+      if (!playing) return;
       const day = Math.min(days.length - 1, Math.floor(t / FRAMES_PER_DAY));
-      if (t % FRAMES_PER_DAY === 0) render(day);
+      if (t % FRAMES_PER_DAY === 0) {
+        render(day);
+        slider.value = String(day);
+      }
       t = (t + 1) % LOOP;
-      raf = visible ? requestAnimationFrame(tick) : 0;
+      if (visible) raf = requestAnimationFrame(tick);
+    }
+
+    slider.addEventListener('input', () => {
+      setPlaying(false);
+      render(Number(slider.value));
+    });
+    play.addEventListener('click', () => {
+      if (!playing) {
+        focus = -1;
+        const day = Number(slider.value);
+        t = day >= days.length - 1 ? 0 : day * FRAMES_PER_DAY;
+      }
+      setPlaying(!playing);
+    });
+
+    // Tap or hover near a dot to read that band; tapping empty space clears it.
+    function focusAt(e: PointerEvent, sticky: boolean) {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * W;
+      const y = ((e.clientY - rect.top) / rect.height) * H;
+      let best = -1, bestD = 18 * 18;
+      for (const [p, a, , , b] of shownPoints) {
+        const d = (sx(p) - x) ** 2 + (sy(a) - y) ** 2;
+        if (d < bestD) { bestD = d; best = b; }
+      }
+      if (best === focus && !sticky) return;
+      if (best < 0 && !sticky) return; // hovering off a dot keeps the last one
+      if (sticky) setPlaying(false);
+      focus = best;
+      render(shownDay);
+    }
+    canvas.addEventListener('pointerdown', e => focusAt(e, true));
+    canvas.addEventListener('pointermove', e => {
+      if (e.pointerType === 'mouse') focusAt(e, false);
+    });
+    canvas.addEventListener('pointerleave', () => {
+      if (focus >= 0 && playing) { focus = -1; }
+    });
+
+    if (reduceMotion) {
+      play.hidden = true;
+      slider.value = String(days.length - 1);
+      render(days.length - 1);
+      continue;
     }
 
     new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
-      if (visible && !raf) raf = requestAnimationFrame(tick);
+      if (visible && !raf && playing) raf = requestAnimationFrame(tick);
     }).observe(canvas);
     render(0);
   }

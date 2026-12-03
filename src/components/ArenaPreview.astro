@@ -1,40 +1,109 @@
 ---
-// A still from checkers arena: the MCTS agent (blue) mid-search, with arrows
-// for the moves it is weighing. Links to the live app when there is one.
+// A small playable checkers board: the visitor (blue) against the alpha-beta agent from
+// checkers arena, searching for about 200 ms a move. The rules engine is the app's own
+// (src/lib/checkers.ts). Links to the full app for the other agents, watch mode and the arena.
 interface Props {
   href?: string;
 }
 
 const { href } = Astro.props;
-const alt = 'A checkers board mid-game. Amber arrows show the moves the Monte Carlo tree search agent is considering; thicker arrows are moves it has explored more.';
 ---
 
-<figure class="arena-preview">
-  {href ? (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      <img src="/images/checkers-arena.webp" alt={alt} width="562" height="562" loading="lazy" decoding="async" />
-    </a>
-  ) : (
-    <img src="/images/checkers-arena.webp" alt={alt} width="562" height="562" loading="lazy" decoding="async" />
-  )}
-  <figcaption class="viz-caption">&gt; <b>mcts</b> weighing its moves (arrows)</figcaption>
+<figure class="arena-play">
+  <div class="board" role="grid" aria-label="Checkers board. You play blue, moving up the board."></div>
+  <figcaption class="viz-caption" aria-live="polite">&gt; your move: you're <b>blue</b>, moving up</figcaption>
+  <div class="viz-controls">
+    <button type="button" class="viz-btn" data-new>[ new game ]</button>
+    {href && <a class="viz-btn" href={href} target="_blank" rel="noopener noreferrer">&gt;&gt; full app</a>}
+  </div>
 </figure>
 
 <style>
-.arena-preview {
+.arena-play {
   margin: 0 auto;
   max-width: 300px;
 }
 
-img {
-  display: block;
-  width: 100%;
-  height: auto;
+.board {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  aspect-ratio: 1;
+  border: 1px solid var(--color-border);
+  user-select: none;
+  touch-action: manipulation;
 }
 
-a:hover img {
+.board :global(.sq) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  background: transparent;
+  color: inherit;
+}
+
+.board :global(.dark) {
+  background: #1d2228;
+}
+
+.board :global(button.sq) {
+  cursor: default;
+}
+
+.board :global(button.sq.can) {
+  cursor: pointer;
+}
+
+.board :global(.sq:focus-visible) {
   outline: 1px solid var(--color-accent-1);
-  outline-offset: 2px;
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.board :global(.last) {
+  background: rgba(242, 201, 76, 0.14);
+}
+
+.board :global(.can:hover),
+.board :global(.picked) {
+  background: rgba(91, 141, 184, 0.28);
+}
+
+/* a square the picked piece can land on */
+.board :global(.target::after) {
+  content: '';
+  width: 26%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-accent-1);
+  opacity: 0.7;
+}
+
+.board :global(.target:hover::after) {
+  opacity: 1;
+}
+
+.board :global(.pc) {
+  width: 72%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.65rem;
+  line-height: 1;
+}
+
+.board :global(.p1) {
+  background: var(--color-accent-1);
+  color: #0d0d0d;
+}
+
+.board :global(.p2) {
+  background: #d8d8d0;
+  color: #0d0d0d;
 }
 
 .viz-caption {
@@ -46,8 +115,172 @@ a:hover img {
   text-overflow: ellipsis;
 }
 
-.viz-caption b {
+.viz-caption :global(b) {
   color: var(--color-accent-1);
   font-weight: 400;
 }
+
+a.viz-btn {
+  text-decoration: none;
+}
 </style>
+
+<script>
+  import {
+    applyMove,
+    initialState,
+    isDark,
+    isKing,
+    legalMoves,
+    moveToString,
+    owner,
+    result,
+    think,
+    type Move,
+    type State,
+  } from '../lib/checkers';
+
+  const THINK_MS = 200;
+
+  for (const figure of document.querySelectorAll<HTMLElement>('.arena-play')) {
+    const boardEl = figure.querySelector<HTMLElement>('.board')!;
+    const caption = figure.querySelector('figcaption')!;
+
+    // 64 cells; dark ones are buttons so the board works from the keyboard.
+    const cells: HTMLElement[] = [];
+    for (let sq = 0; sq < 64; sq++) {
+      const el = document.createElement(isDark(sq) ? 'button' : 'div');
+      el.className = isDark(sq) ? 'sq dark' : 'sq';
+      el.setAttribute('role', 'gridcell');
+      if (el instanceof HTMLButtonElement) {
+        el.type = 'button';
+        el.tabIndex = -1;
+        el.addEventListener('click', () => clickSquare(sq));
+      }
+      boardEl.append(el);
+      cells.push(el);
+    }
+
+    let state: State = initialState();
+    let moves: Move[] = legalMoves(state);
+    let picked = -1;
+    let last: Move | null = null;
+    let busy = false;
+    let game = 0; // bumps on new game, so a search for an old game is ignored
+
+    const NAME = ['', 'blue', 'white'];
+    function describe(sq: number) {
+      const p = state.board[sq];
+      const where = `square ${(sq >> 1) + 1}`;
+      return p ? `${where}, ${NAME[owner(p)]} ${isKing(p) ? 'king' : 'man'}` : where;
+    }
+
+    function draw() {
+      const movable = new Set(busy ? [] : moves.map(m => m.path[0]));
+      const targets = new Map<number, Move>();
+      if (picked >= 0) for (const m of moves) if (m.path[0] === picked) targets.set(m.path[m.path.length - 1], m);
+      const lastSquares = new Set(last ? [...last.path, ...last.caps] : []);
+      let focusable = -1;
+
+      cells.forEach((el, sq) => {
+        if (!(el instanceof HTMLButtonElement)) return;
+        const p = state.board[sq];
+        el.classList.toggle('can', movable.has(sq) || targets.has(sq));
+        el.classList.toggle('picked', sq === picked);
+        el.classList.toggle('target', targets.has(sq));
+        el.classList.toggle('last', lastSquares.has(sq) && !targets.has(sq) && sq !== picked);
+        el.innerHTML = p ? `<span class="pc p${owner(p)}">${isKing(p) ? 'K' : ''}</span>` : '';
+        el.setAttribute('aria-label', describe(sq) + (targets.has(sq) ? ', move here' : ''));
+        el.tabIndex = -1;
+        if (focusable < 0 && (movable.has(sq) || targets.has(sq))) focusable = sq;
+      });
+      // one tab stop into the board; arrow keys move within it
+      cells[focusable >= 0 ? focusable : 57].tabIndex = 0;
+    }
+
+    function finish(r: 0 | 1 | 2) {
+      busy = true;
+      caption.innerHTML =
+        r === 1 ? '&gt; <b>you win!</b> alpha-beta is out of moves'
+        : r === 2 ? '&gt; alpha-beta wins · <b>[ new game ]</b> to try again'
+        : '&gt; draw: 40 moves each without progress';
+      draw();
+    }
+
+    function botMove() {
+      busy = true;
+      draw();
+      caption.innerHTML = '&gt; alpha-beta is thinking…';
+      const g = game;
+      // let the board paint before the search ties up the page for a moment
+      setTimeout(() => {
+        if (g !== game) return;
+        const { move, depth } = think(state, THINK_MS);
+        if (g !== game) return;
+        state = applyMove(state, move);
+        last = move;
+        moves = legalMoves(state);
+        busy = false;
+        const r = result(state, moves);
+        if (r !== null) return finish(r);
+        const forced = moves[0].caps.length ? ' · you must capture' : '';
+        caption.innerHTML = `&gt; alpha-beta played <b>${moveToString(move)}</b> (${depth ? `${depth} plies deep` : "forced"})${forced}`;
+        draw();
+      }, 60);
+    }
+
+    function clickSquare(sq: number) {
+      if (busy) return;
+      const target = picked >= 0 && moves.find(m => m.path[0] === picked && m.path[m.path.length - 1] === sq);
+      if (target) {
+        state = applyMove(state, target);
+        last = target;
+        picked = -1;
+        moves = legalMoves(state);
+        const r = result(state, moves);
+        if (r !== null) return finish(r);
+        botMove();
+        return;
+      }
+      if (moves.some(m => m.path[0] === sq)) picked = sq === picked ? -1 : sq;
+      else if (owner(state.board[sq]) === 1) {
+        caption.innerHTML = moves[0].caps.length ? '&gt; a capture is available, and captures are <b>mandatory</b>' : '&gt; that piece has no moves';
+        picked = -1;
+      } else picked = -1;
+      draw();
+      cells[sq].focus();
+    }
+
+    boardEl.addEventListener('keydown', e => {
+      const sq = cells.indexOf(document.activeElement as HTMLElement);
+      if (sq < 0) return;
+      // left/right: next dark square in the row; up/down: the dark square diagonally above/below
+      let r = sq >> 3, c = sq & 7;
+      if (e.key === 'ArrowLeft') c -= 2;
+      else if (e.key === 'ArrowRight') c += 2;
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        r += e.key === 'ArrowUp' ? -1 : 1;
+        c += c < 7 ? 1 : -1;
+      } else return;
+      e.preventDefault();
+      if (r < 0 || r > 7 || c < 0 || c > 7) return;
+      const next = r * 8 + c;
+      cells[sq].tabIndex = -1;
+      cells[next].tabIndex = 0;
+      cells[next].focus();
+    });
+
+    figure.querySelector('[data-new]')!.addEventListener('click', () => {
+      game++;
+      state = initialState();
+      moves = legalMoves(state);
+      picked = -1;
+      last = null;
+      busy = false;
+      caption.innerHTML = "&gt; your move: you're <b>blue</b>, moving up";
+      draw();
+    });
+
+    draw();
+  }
+</script>
