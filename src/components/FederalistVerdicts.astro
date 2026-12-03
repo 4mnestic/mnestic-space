@@ -1,0 +1,258 @@
+---
+// The 12 disputed Federalist Papers, decided one at a time. For each paper the model "reads"
+// its opening, lighting up the function words it counts, then places the paper on a
+// Hamilton-to-Madison scale. src/data/federalist-disputed.json comes from the project's own
+// results (github.com/4mnestic/who-wrote-it, results/federalist_disputed.csv) and paper texts.
+// Each row: [paper number, words, P(Madison) from function words, P(Madison) from word length,
+//            uses of "upon", uses of "whilst", the paper's first 60 words].
+---
+
+<figure class="federalist-verdicts">
+  <canvas aria-label="The 12 disputed Federalist Papers: function words place 11 of them firmly with Madison and No. 55 near the middle, while word length scatters them"></canvas>
+  <figcaption class="viz-caption" aria-hidden="true">&nbsp;</figcaption>
+</figure>
+
+<style>
+.federalist-verdicts {
+  margin: 0;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+}
+
+.viz-caption {
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--color-border);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 3.2em; /* two lines, so the layout doesn't jump */
+}
+
+.viz-caption :global(b) {
+  color: var(--color-accent-1);
+  font-weight: 400;
+}
+</style>
+
+<script>
+  import PAPERS from '../data/federalist-disputed.json';
+
+  type Paper = [number, number, number, number, number, number, string];
+  const papers = PAPERS as Paper[];
+
+  // The 70 function words of Mosteller & Wallace (1964), as in the project.
+  const FUNCTION_WORDS = new Set((
+    'a all also an and any are as at be been but by can do down even every for ' +
+    'from had has have her his if in into is it its may more must my no not now ' +
+    'of on one only or our shall should so some such than that the their then ' +
+    'there things this to up upon was were what when which who will with would your'
+  ).split(' '));
+
+  const W = 400;
+  const H = 300;
+  const GUTTER = 52;
+  const TRACK_L = GUTTER + 8;
+  const TRACK_R = W - 10;
+  const px = (p: number) => TRACK_L + p * (TRACK_R - TRACK_L);
+
+  const TEXT_TOP = 26;
+  const LINE_H = 14;
+  const LINES = 5;
+  const ROWS_TOP = 112;
+  const ROW_H = 14;
+  const AXIS_Y = ROWS_TOP + papers.length * ROW_H + 10;
+  const rowY = (i: number) => ROWS_TOP + i * ROW_H + ROW_H / 2;
+
+  const css = getComputedStyle(document.documentElement);
+  const ACCENT = css.getPropertyValue('--color-accent-1').trim() || '#5b8db8';
+  const TEXT = css.getPropertyValue('--color-text').trim() || '#e8e8e0';
+  const MUTED = css.getPropertyValue('--color-border').trim() || '#444444';
+  const GRAY = '#8a8a85'; // word-length dots: visible on the dark background, still secondary
+
+  const FRAMES_PER_WORD = 3;
+  const SLIDE_FRAMES = 36;
+  const HOLD_FRAMES = 50;
+  const END_HOLD = 240;
+
+  const pct = (p: number) => `${Math.round(p * 100)}%`;
+  const ease = (t: number) => 1 - Math.pow(1 - t, 3);
+
+  function setup(figure: HTMLElement) {
+    const canvas = figure.querySelector('canvas')!;
+    const caption = figure.querySelector('figcaption')!;
+    const ctx = canvas.getContext('2d')!;
+    const scale = Math.max(2, window.devicePixelRatio || 1);
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    ctx.scale(scale, scale);
+    ctx.font = '10px "IBM Plex Mono", monospace';
+    ctx.textBaseline = 'middle';
+
+    // Lay out each paper's opening into lines once: [word, x, line, is function word].
+    const SPACE = ctx.measureText(' ').width;
+    const layouts = papers.map(([, , , , , , text]) => {
+      const out: [string, number, number, boolean][] = [];
+      let x = 0, line = 0;
+      for (const word of text.split(' ')) {
+        const w = ctx.measureText(word).width;
+        if (x > 0 && x + w > W) { line++; x = 0; }
+        if (line >= LINES) break;
+        const bare = word.toLowerCase().replace(/[^a-z']/g, '');
+        out.push([word, x, line, FUNCTION_WORDS.has(bare)]);
+        x += w + SPACE;
+      }
+      return out;
+    });
+    const readFrames = (i: number) => layouts[i].length * FRAMES_PER_WORD;
+    const paperFrames = (i: number) => readFrames(i) + SLIDE_FRAMES + HOLD_FRAMES;
+    const LOOP = papers.reduce((s, _, i) => s + paperFrames(i), 0) + END_HOLD;
+
+    function drawText(i: number, read: number) {
+      const [n, words] = papers[i];
+      ctx.textAlign = 'left';
+      ctx.fillStyle = TEXT;
+      ctx.fillText(`FEDERALIST No. ${n}`, 0, 8);
+      ctx.fillStyle = GRAY;
+      ctx.fillText(`${words.toLocaleString('en-US')} words`, 118, 8);
+      let found = 0;
+      layouts[i].forEach(([word, x, line, fw], k) => {
+        const done = k < read;
+        if (done && fw) found++;
+        ctx.fillStyle = done && fw ? ACCENT : GRAY;
+        ctx.globalAlpha = done ? 1 : 0.4;
+        ctx.fillText(word, x, TEXT_TOP + line * LINE_H);
+        ctx.globalAlpha = 1;
+      });
+      ctx.textAlign = 'right';
+      ctx.fillStyle = GRAY;
+      ctx.fillText(`function words: `, W - 22, 8);
+      ctx.fillStyle = ACCENT;
+      ctx.fillText(String(found).padStart(2, ' '), W, 8);
+      ctx.textAlign = 'left';
+    }
+
+    function dot(x: number, y: number, color: string, r = 3.5) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // `placed[i]` is 0..1: how far paper i's dots have slid from the middle to their verdict.
+    function drawScale(placed: number[], current: number) {
+      ctx.strokeStyle = MUTED;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, ROWS_TOP - 8.5);
+      ctx.lineTo(W, ROWS_TOP - 8.5);
+      ctx.stroke();
+
+      // Midline: left of it Hamilton, right of it Madison.
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(px(0.5) + 0.5, ROWS_TOP);
+      ctx.lineTo(px(0.5) + 0.5, ROWS_TOP + papers.length * ROW_H);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      papers.forEach(([n, , fwp, wlp], i) => {
+        const y = rowY(i);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = i === current ? TEXT : GRAY;
+        ctx.fillText(`No. ${n}`, GUTTER, y);
+        ctx.strokeStyle = MUTED;
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath();
+        ctx.moveTo(TRACK_L, y + 0.5);
+        ctx.lineTo(TRACK_R, y + 0.5);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        const t = ease(placed[i]);
+        if (t <= 0) return;
+        dot(px(0.5 + (wlp - 0.5) * t), y, GRAY, 3);
+        dot(px(0.5 + (fwp - 0.5) * t), y, ACCENT);
+      });
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = GRAY;
+      ctx.fillText('hamilton', TRACK_L, AXIS_Y);
+      ctx.textAlign = 'center';
+      ctx.fillText('50%', px(0.5), AXIS_Y);
+      ctx.textAlign = 'right';
+      ctx.fillText('madison', TRACK_R, AXIS_Y);
+      ctx.textAlign = 'left';
+    }
+
+    function setCaption(i: number, decided: boolean) {
+      const [n, , fwp, wlp, upon, whilst] = papers[i];
+      if (!decided) {
+        caption.innerHTML = `&gt; reading No. ${n}…\n  <b>●</b> function words  <span style="color:${GRAY}">●</span> word length`;
+        return;
+      }
+      const verdict = Math.abs(fwp - 0.5) < 0.1 ? 'too close to call' : `${pct(fwp)} madison`;
+      caption.innerHTML =
+        `&gt; No. ${n} · function words: <b>${verdict}</b>\n` +
+        `  word length: ${pct(wlp)} madison · "upon" ×${upon} · "whilst" ×${whilst}`;
+    }
+
+    function render(t: number) {
+      ctx.clearRect(0, 0, W, H);
+      const placed = papers.map(() => 0);
+      let i = 0;
+      let start = 0;
+      while (i < papers.length && t >= start + paperFrames(i)) {
+        placed[i] = 1;
+        start += paperFrames(i);
+        i++;
+      }
+      if (i === papers.length) {
+        // All decided: hold on the last paper with every dot placed.
+        drawText(papers.length - 1, Infinity);
+        drawScale(placed, -1);
+        caption.innerHTML =
+          `&gt; 11 of 12 to <b>madison</b> · No. 55 too close to call\n` +
+          `  word length alone scatters them across the scale`;
+        return;
+      }
+      const local = t - start;
+      const read = Math.floor(local / FRAMES_PER_WORD);
+      placed[i] = Math.max(0, Math.min(1, (local - readFrames(i)) / SLIDE_FRAMES));
+      drawText(i, read);
+      drawScale(placed, i);
+      setCaption(i, local >= readFrames(i));
+    }
+
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      render(LOOP - 1);
+      return;
+    }
+
+    let t = 0;
+    let visible = false;
+    let raf = 0;
+
+    function tick() {
+      render(t);
+      t = (t + 1) % LOOP;
+      raf = visible ? requestAnimationFrame(tick) : 0;
+    }
+
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible && !raf) raf = requestAnimationFrame(tick);
+    }).observe(canvas);
+    render(0);
+  }
+
+  // The text layout measures words, so wait for the site font before laying it out.
+  document.fonts.load('10px "IBM Plex Mono"').finally(() => {
+    document.querySelectorAll<HTMLElement>('.federalist-verdicts').forEach(setup);
+  });
+</script>
